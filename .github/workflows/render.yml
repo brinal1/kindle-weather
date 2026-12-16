@@ -2,13 +2,18 @@ name: Render Kindle weather image
 
 on:
   schedule:
-    - cron: "5 * * * *"
+    - cron: "17 * * * *"
+    - cron: "47 * * * *"
   workflow_dispatch: {}
   push:
     branches: [main]
 
 permissions:
   contents: write
+
+concurrency:
+  group: render
+  cancel-in-progress: true
 
 jobs:
   render:
