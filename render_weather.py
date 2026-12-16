@@ -263,33 +263,33 @@ def render(data, cfg):
     now = datetime.fromisoformat(cur["time"])
     hourly, daily = data["hourly"], data["daily"]
 
-    # ---- top toolbar
+    # ---- top toolbar (0..48)
     p.toolbar()
 
     # ---- header
-    p.text(40, 62, cfg["name"].upper(), 16, True)
-    p.text(LW - 40, 62, "Updated " + fmt_time(now, clock24), 16, False, "ra", fill=90)
-    p.line(40, 92, LW - 40, 92, 2)
+    p.text(40, 58, cfg["name"].upper(), 16, True)
+    p.text(LW - 40, 58, "Updated " + fmt_time(now, clock24), 16, False, "ra", fill=90)
+    p.line(40, 84, LW - 40, 84, 2)
 
     # ---- current conditions
     label, icon = describe(cur["weather_code"])
     night = not cur.get("is_day", 1)
-    p.icon(icon, 122, 219, 170, night)
+    p.icon(icon, 122, 202, 165, night)
     t = round(cur["temperature_2m"])
-    p.text(236, 118, "%d%s" % (t, unit), 124, True)
-    p.text(244, 276, label, 36)
+    p.text(236, 102, "%d%s" % (t, unit), 120, True)
+    p.text(244, 256, label, 35)
 
     hi, lo = round(daily["temperature_2m_max"][0]), round(daily["temperature_2m_min"][0])
     rain = daily["precipitation_probability_max"][0]
     sr = datetime.fromisoformat(daily["sunrise"][0])
     ss = datetime.fromisoformat(daily["sunset"][0])
     rx = LW - 40
-    p.text(rx, 124, "%d%s / %d%s" % (hi, unit, lo, unit), 40, True, "ra")
-    p.text(rx, 178, "High / Low", 18, False, "ra", fill=110)
-    p.text(rx, 212, "Rain %s%%" % rain, 28, False, "ra")
-    p.text(rx, 256, "Sunrise " + fmt_time(sr, clock24), 22, False, "ra", fill=60)
-    p.text(rx, 288, "Sunset " + fmt_time(ss, clock24), 22, False, "ra", fill=60)
-    p.line(40, 340, LW - 40, 340, 2)
+    p.text(rx, 108, "%d%s / %d%s" % (hi, unit, lo, unit), 38, True, "ra")
+    p.text(rx, 160, "High / Low", 18, False, "ra", fill=110)
+    p.text(rx, 192, "Rain %s%%" % rain, 27, False, "ra")
+    p.text(rx, 234, "Sunrise " + fmt_time(sr, clock24), 21, False, "ra", fill=60)
+    p.text(rx, 264, "Sunset " + fmt_time(ss, clock24), 21, False, "ra", fill=60)
+    p.line(40, 314, LW - 40, 314, 2)
 
     # ---- hourly strip (every 2 hours, 7 columns)
     start = max(0, hourly["time"].index(cur["time"][:13] + ":00")
@@ -303,34 +303,34 @@ def render(data, cfg):
         cx = 40 + colw * (i + 0.5)
         dt = datetime.fromisoformat(hourly["time"][idx])
         _, ic = describe(hourly["weather_code"][idx])
-        p.text(cx, 360, "Now" if i == 0 else fmt_hour(dt, clock24), 18, i == 0, "ma")
-        p.icon(ic, cx, 436, 62, not hourly["is_day"][idx])
-        p.text(cx, 480, "%d%s" % (round(hourly["temperature_2m"][idx]), unit), 27, True, "ma")
-        p.text(cx, 522, "%d%%" % (hourly["precipitation_probability"][idx] or 0), 17, False,
+        p.text(cx, 332, "Now" if i == 0 else fmt_hour(dt, clock24), 18, i == 0, "ma")
+        p.icon(ic, cx, 404, 60, not hourly["is_day"][idx])
+        p.text(cx, 446, "%d%s" % (round(hourly["temperature_2m"][idx]), unit), 26, True, "ma")
+        p.text(cx, 486, "%d%%" % (hourly["precipitation_probability"][idx] or 0), 17, False,
                "ma", fill=100)
-    p.line(40, 564, LW - 40, 564, 2)
+    p.line(40, 524, LW - 40, 524, 2)
 
-    # ---- next three days
-    row_h = 64
+    # ---- next three days (divider sits cleanly at y=724, above date & portrait)
+    row_h = 60
     for i in range(1, 4):
-        y = 580 + (i - 1) * row_h
+        y = 538 + (i - 1) * row_h
         dt = datetime.fromisoformat(daily["time"][i])
         name = "Tomorrow" if i == 1 else dt.strftime("%A")
         _, ic = describe(daily["weather_code"][i])
-        p.text(40, y + 14, name, 28)
-        p.icon(ic, 330, y + 30, 54)
-        p.text(430, y + 20, "%s%%" % daily["precipitation_probability_max"][i], 22, False,
+        p.text(40, y + 12, name, 27)
+        p.icon(ic, 330, y + 28, 52)
+        p.text(430, y + 18, "%s%%" % daily["precipitation_probability_max"][i], 21, False,
                fill=100)
-        p.text(LW - 150, y + 12, "%d%s" % (round(daily["temperature_2m_max"][i]), unit), 32,
+        p.text(LW - 150, y + 10, "%d%s" % (round(daily["temperature_2m_max"][i]), unit), 31,
                True, "ra")
-        p.text(LW - 40, y + 12, "%d%s" % (round(daily["temperature_2m_min"][i]), unit), 32,
+        p.text(LW - 40, y + 10, "%d%s" % (round(daily["temperature_2m_min"][i]), unit), 31,
                False, "ra", fill=90)
-    p.line(40, 580 + 3 * row_h + 8, LW - 40, 580 + 3 * row_h + 8, 2)
+    p.line(40, 538 + 3 * row_h + 6, LW - 40, 538 + 3 * row_h + 6, 2)
 
     # ---- big date (bottom-left); mascot goes bottom-right (pasted after downscale)
-    p.text(36, LH - 120, str(now.day), 200, True, "ls")
-    p.text(44, LH - 78, now.strftime("%A"), 32, False, "la", fill=60)
-    p.text(44, LH - 40, "%s %d" % (now.strftime("%B"), now.year), 30, True, "la")
+    p.text(36, LH - 102, str(now.day), 182, True, "ls")
+    p.text(44, LH - 66, now.strftime("%A"), 30, False, "la", fill=60)
+    p.text(44, LH - 30, "%s %d" % (now.strftime("%B"), now.year), 28, True, "la")
 
     img = p.img.resize((W, H), Image.LANCZOS).convert("L")
     add_mascot(img, cfg, LW, LH)
@@ -340,7 +340,7 @@ def render(data, cfg):
 
 
 def add_mascot(img, cfg, LW, LH):
-    """Paste the mascot picture (bottom-right) at final resolution so lines stay crisp."""
+    """Paste the mascot picture (bottom-right) below the divider line."""
     path = cfg.get("mascot")
     if not path:
         return
@@ -349,8 +349,8 @@ def add_mascot(img, cfg, LW, LH):
     if not os.path.exists(path):
         return
     k = img.width / LW
-    box_w, box_h = 250 * k, 266 * k
-    x1, y1 = (LW - 40) * k, (LH - 14) * k
+    box_w, box_h = 235 * k, 245 * k          # fits cleanly below y=724 without touching Saturday
+    x1, y1 = (LW - 40) * k, (LH - 16) * k     # bottom-right corner of the box
     m = Image.open(path).convert("RGBA")
     bg = Image.new("RGBA", m.size, (255, 255, 255, 255))
     m = Image.alpha_composite(bg, m).convert("L")
@@ -372,7 +372,7 @@ def main():
     args = ap.parse_args()
 
     cfg = {"lat": 41.409, "lon": -75.662, "name": "Scranton", "units": "F", "clock": 12,
-           "width": 758, "height": 1024, "rotate": 0,
+           "width": 1072, "height": 1448, "rotate": 0,
            "mascot": "assets/mascot.png"}
     if os.path.exists(args.config):
         with open(args.config) as f:
