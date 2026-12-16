@@ -10,6 +10,7 @@ Data: Open-Meteo (free, no API key).  Needs: pip install pillow
 """
 import argparse
 import json
+import math
 import os
 import urllib.parse
 import urllib.request
@@ -44,7 +45,6 @@ def find_font(paths):
 
 
 # ------------------------------------------------------- weather codes
-# WMO code -> (label, icon)
 def describe(code):
     if code == 0:
         return "Clear", "clear"
@@ -153,7 +153,6 @@ class Painter:
                           cx + rect[2] * u, cy + rect[3] * u], fill=255)
 
     def _sun(self, cx, cy, u):
-        import math
         r = 19
         self.d.ellipse([cx - r * u, cy - r * u, cx + r * u, cy + r * u], fill=255, outline=0,
                        width=max(1, int(4.5 * u)))
@@ -201,6 +200,44 @@ class Painter:
                 pts = [(6, 18), (-10, 38), (2, 38), (-6, 54), (16, 32), (4, 32), (12, 18)]
                 self.d.polygon([(cx + px * u, cy + py * u) for px, py in pts], fill=0)
 
+    def toolbar(self):
+        # Top bar divided into 4 equal tap zones across LW (758):
+        # [0..189]: Close | [189..379]: Refresh | [379..568]: Light | [568..758]: Battery
+        bar_h = 48
+        self.line(0, bar_h, self.lw, bar_h, 2)
+        col = self.lw / 4.0
+        for i in range(1, 4):
+            self.line(col * i, 8, col * i, bar_h - 8, 1, fill=160)
+
+        # 1. Close icon (X) + label
+        cx1 = col * 0.5 - 32
+        self.line(cx1 - 7, 17, cx1 + 7, 31, 2.5)
+        self.line(cx1 - 7, 31, cx1 + 7, 17, 2.5)
+        self.text(cx1 + 14, 24, "Close", 16, True, "lm")
+
+        # 2. Refresh icon (circular arrow) + label
+        cx2 = col * 1.5 - 40
+        r = 8
+        self.d.arc([(cx2 - r) * S, (24 - r) * S, (cx2 + r) * S, (24 + r) * S],
+                   start=35, end=315, fill=0, width=max(1, int(2.5 * S)))
+        self.d.polygon([((cx2 + r + 3) * S, 20 * S),
+                        ((cx2 + r - 4) * S, 20 * S),
+                        ((cx2 + r) * S, 13 * S)], fill=0)
+        self.text(cx2 + 14, 24, "Refresh", 16, True, "lm")
+
+        # 3. Brightness icon (sun) + label
+        cx3 = col * 2.5 - 48
+        self._sun(cx3 * S, 24 * S, 0.24 * S)
+        self.text(cx3 + 14, 24, "Light", 16, True, "lm")
+
+        # 4. Battery icon + label
+        cx4 = col * 3.5 - 44
+        self.d.rectangle([(cx4 - 11) * S, 17 * S, (cx4 + 9) * S, 31 * S],
+                         outline=0, width=max(1, int(2 * S)))
+        self.d.rectangle([(cx4 + 9) * S, 21 * S, (cx4 + 12) * S, 27 * S], fill=0)
+        self.d.rectangle([(cx4 - 8) * S, 20 * S, (cx4 + 2) * S, 28 * S], fill=0)
+        self.text(cx4 + 18, 24, "Battery", 16, True, "lm")
+
 
 def fmt_hour(dt, clock24):
     if clock24:
@@ -226,30 +263,33 @@ def render(data, cfg):
     now = datetime.fromisoformat(cur["time"])
     hourly, daily = data["hourly"], data["daily"]
 
+    # ---- top toolbar
+    p.toolbar()
+
     # ---- header
-    p.text(40, 16, cfg["name"].upper(), 16, True)
-    p.text(LW - 40, 16, "Updated " + fmt_time(now, clock24), 16, False, "ra", fill=90)
-    p.line(40, 46, LW - 40, 46, 2)
+    p.text(40, 62, cfg["name"].upper(), 16, True)
+    p.text(LW - 40, 62, "Updated " + fmt_time(now, clock24), 16, False, "ra", fill=90)
+    p.line(40, 92, LW - 40, 92, 2)
 
     # ---- current conditions
     label, icon = describe(cur["weather_code"])
     night = not cur.get("is_day", 1)
-    p.icon(icon, 122, 175, 170, night)
+    p.icon(icon, 122, 219, 170, night)
     t = round(cur["temperature_2m"])
-    p.text(236, 74, "%d%s" % (t, unit), 124, True)
-    p.text(244, 232, label, 36)
+    p.text(236, 118, "%d%s" % (t, unit), 124, True)
+    p.text(244, 276, label, 36)
 
     hi, lo = round(daily["temperature_2m_max"][0]), round(daily["temperature_2m_min"][0])
     rain = daily["precipitation_probability_max"][0]
     sr = datetime.fromisoformat(daily["sunrise"][0])
     ss = datetime.fromisoformat(daily["sunset"][0])
     rx = LW - 40
-    p.text(rx, 80, "%d%s / %d%s" % (hi, unit, lo, unit), 40, True, "ra")
-    p.text(rx, 134, "High / Low", 18, False, "ra", fill=110)
-    p.text(rx, 168, "Rain %s%%" % rain, 28, False, "ra")
-    p.text(rx, 212, "Sunrise " + fmt_time(sr, clock24), 22, False, "ra", fill=60)
-    p.text(rx, 244, "Sunset " + fmt_time(ss, clock24), 22, False, "ra", fill=60)
-    p.line(40, 296, LW - 40, 296, 2)
+    p.text(rx, 124, "%d%s / %d%s" % (hi, unit, lo, unit), 40, True, "ra")
+    p.text(rx, 178, "High / Low", 18, False, "ra", fill=110)
+    p.text(rx, 212, "Rain %s%%" % rain, 28, False, "ra")
+    p.text(rx, 256, "Sunrise " + fmt_time(sr, clock24), 22, False, "ra", fill=60)
+    p.text(rx, 288, "Sunset " + fmt_time(ss, clock24), 22, False, "ra", fill=60)
+    p.line(40, 340, LW - 40, 340, 2)
 
     # ---- hourly strip (every 2 hours, 7 columns)
     start = max(0, hourly["time"].index(cur["time"][:13] + ":00")
@@ -263,17 +303,17 @@ def render(data, cfg):
         cx = 40 + colw * (i + 0.5)
         dt = datetime.fromisoformat(hourly["time"][idx])
         _, ic = describe(hourly["weather_code"][idx])
-        p.text(cx, 316, "Now" if i == 0 else fmt_hour(dt, clock24), 18, i == 0, "ma")
-        p.icon(ic, cx, 392, 62, not hourly["is_day"][idx])
-        p.text(cx, 436, "%d%s" % (round(hourly["temperature_2m"][idx]), unit), 27, True, "ma")
-        p.text(cx, 478, "%d%%" % (hourly["precipitation_probability"][idx] or 0), 17, False,
+        p.text(cx, 360, "Now" if i == 0 else fmt_hour(dt, clock24), 18, i == 0, "ma")
+        p.icon(ic, cx, 436, 62, not hourly["is_day"][idx])
+        p.text(cx, 480, "%d%s" % (round(hourly["temperature_2m"][idx]), unit), 27, True, "ma")
+        p.text(cx, 522, "%d%%" % (hourly["precipitation_probability"][idx] or 0), 17, False,
                "ma", fill=100)
-    p.line(40, 520, LW - 40, 520, 2)
+    p.line(40, 564, LW - 40, 564, 2)
 
     # ---- next three days
     row_h = 64
     for i in range(1, 4):
-        y = 536 + (i - 1) * row_h
+        y = 580 + (i - 1) * row_h
         dt = datetime.fromisoformat(daily["time"][i])
         name = "Tomorrow" if i == 1 else dt.strftime("%A")
         _, ic = describe(daily["weather_code"][i])
@@ -285,7 +325,7 @@ def render(data, cfg):
                True, "ra")
         p.text(LW - 40, y + 12, "%d%s" % (round(daily["temperature_2m_min"][i]), unit), 32,
                False, "ra", fill=90)
-    p.line(40, 536 + 3 * row_h + 8, LW - 40, 536 + 3 * row_h + 8, 2)
+    p.line(40, 580 + 3 * row_h + 8, LW - 40, 580 + 3 * row_h + 8, 2)
 
     # ---- big date (bottom-left); mascot goes bottom-right (pasted after downscale)
     p.text(36, LH - 120, str(now.day), 200, True, "ls")
@@ -309,13 +349,13 @@ def add_mascot(img, cfg, LW, LH):
     if not os.path.exists(path):
         return
     k = img.width / LW
-    box_w, box_h = 250 * k, 266 * k          # logical box in the bottom-right corner
-    x1, y1 = (LW - 40) * k, (LH - 14) * k     # bottom-right corner of the box
+    box_w, box_h = 250 * k, 266 * k
+    x1, y1 = (LW - 40) * k, (LH - 14) * k
     m = Image.open(path).convert("RGBA")
     bg = Image.new("RGBA", m.size, (255, 255, 255, 255))
     m = Image.alpha_composite(bg, m).convert("L")
     m = ImageOps.autocontrast(m, cutoff=1)
-    m = m.point(lambda v: int(255 * (v / 255.0) ** 1.6))   # darken thin pencil lines for e-ink
+    m = m.point(lambda v: int(255 * (v / 255.0) ** 1.6))
     scale = min(box_w / m.width, box_h / m.height)
     m = m.resize((round(m.width * scale), round(m.height * scale)), Image.LANCZOS)
     img.paste(m, (round(x1 - m.width), round(y1 - m.height)))
