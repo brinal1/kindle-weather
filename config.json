@@ -1,0 +1,10 @@
+{
+  "name": "Scranton",
+  "lat": 41.41,
+  "lon": -75.66,
+  "units": "F",
+  "clock": 12,
+  "width": 1072,
+  "height": 1448,
+  "mascot": "assets/mascot.png"
+}
