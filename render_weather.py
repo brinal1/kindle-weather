@@ -109,6 +109,113 @@ def demo_data():
     }
 
 
+
+# ------------------------------------------------------------ traffic
+# TomTom Traffic Incidents (free key: developer.tomtom.com). The key is read
+# from the TOMTOM_KEY environment variable (a GitHub secret), never from the
+# repository, so it stays private.
+TRAFFIC_BBOX = [-75.80, 41.30, -75.50, 41.55]      # west, south, east, north (Scranton area)
+CATEGORY = {1: "Crash", 2: "Fog", 3: "Hazard", 4: "Heavy rain", 5: "Ice", 6: "Slow traffic",
+            7: "Lane closed", 8: "Road closed", 9: "Roadwork", 10: "High wind", 11: "Flooding",
+            12: "Detour", 14: "Stalled vehicle"}
+# higher = more worth showing on a small panel
+CAT_WEIGHT = {8: 9, 1: 8, 7: 6, 6: 6, 14: 5, 5: 5, 11: 5, 3: 4, 12: 3, 9: 2}
+
+
+def fetch_traffic(cfg):
+    """Returns (state, incidents): state is 'ok', 'nokey' or 'error'."""
+    tcfg = cfg.get("traffic") or {}
+    if tcfg.get("enabled", True) is False:
+        return "off", []
+    key = os.environ.get("TOMTOM_KEY") or tcfg.get("key")
+    if not key:
+        return "nokey", []
+    fields = ("{incidents{type,properties{iconCategory,magnitudeOfDelay,"
+              "events{description,iconCategory},from,to,length,delay,roadNumbers}}}")
+    q = {"key": key,
+         "bbox": ",".join(str(v) for v in tcfg.get("bbox", TRAFFIC_BBOX)),
+         "fields": fields, "language": "en-US", "timeValidityFilter": "present"}
+    url = "https://api.tomtom.com/traffic/services/5/incidentDetails?" + urllib.parse.urlencode(q)
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            raw = json.load(r)
+    except Exception as e:                      # never let traffic break the weather picture
+        print("traffic fetch failed:", type(e).__name__)
+        return "error", []
+    out = []
+    for inc in raw.get("incidents", []):
+        pr = inc.get("properties", {})
+        cat = pr.get("iconCategory", 0)
+        if cat == 0 and pr.get("events"):
+            cat = pr["events"][0].get("iconCategory", 0)
+        roads = pr.get("roadNumbers") or []
+        road = ", ".join(roads[:2]) if roads else (pr.get("from") or pr.get("to") or "Local road")
+        label = CATEGORY.get(cat)
+        if not label and pr.get("events"):
+            label = pr["events"][0].get("description") or "Incident"
+        mag = pr.get("magnitudeOfDelay") or 0
+        delay = pr.get("delay") or 0
+        out.append({"road": road, "label": label or "Incident", "mag": mag,
+                    "delay_min": round(delay / 60) if delay else 0,
+                    "score": (4 if mag == 4 else mag) * 10 + CAT_WEIGHT.get(cat, 1)})
+    out.sort(key=lambda i: -i["score"])
+    return "ok", out
+
+
+def demo_traffic():
+    return "ok", [
+        {"road": "I-81 N", "label": "Crash", "mag": 3, "delay_min": 12, "score": 38},
+        {"road": "US-6 W", "label": "Slow traffic", "mag": 2, "delay_min": 5, "score": 26},
+        {"road": "Main Ave", "label": "Lane closed", "mag": 1, "delay_min": 0, "score": 16},
+        {"road": "I-476 S", "label": "Roadwork", "mag": 0, "delay_min": 0, "score": 2},
+    ]
+
+
+def fit(p, text, size, bold, max_w):
+    """Shortens text with an ellipsis so it fits max_w logical pixels."""
+    f = p.font(size, bold)
+    if f.getlength(text) / S <= max_w:
+        return text
+    while len(text) > 1 and f.getlength(text + "\u2026") / S > max_w:
+        text = text[:-1]
+    return text.rstrip() + "\u2026"
+
+
+def draw_traffic(p, traffic, x0, x1, y0, y1):
+    """The traffic panel, in the gap between the big date and the mascot."""
+    state, items = traffic
+    w = x1 - x0
+    p.text(x0, y0, "TRAFFIC", 16, True)
+    p.line(x0, y0 + 24, x1, y0 + 24, 2)
+    y = y0 + 34
+    if state == "ok" and not items:
+        p.text(x0, y + 6, "All clear", 34, True)
+        p.text(x0, y + 52, "No incidents reported", 15, False, fill=90)
+        p.text(x0, y + 72, "around Scranton", 15, False, fill=90)
+        return
+    if state != "ok":
+        msg = {"nokey": ("Add a free TomTom", "key to see traffic"),
+               "error": ("Traffic isn't", "available right now"),
+               "off": ("Traffic is off", "")}[state]
+        p.text(x0, y + 6, msg[0], 18, True, fill=60)
+        p.text(x0, y + 30, msg[1], 18, False, fill=90)
+        return
+    row_h = 50
+    shown = 0
+    for it in items:
+        if y + row_h > y1 or shown >= 4:
+            break
+        bar = 8 if it["mag"] >= 3 else 4          # heavier marker for bigger delays
+        p.d.rectangle([x0 * S, (y + 3) * S, (x0 + bar) * S, (y + 40) * S], fill=0)
+        p.text(x0 + bar + 8, y, fit(p, it["road"], 19, True, w - bar - 8), 19, True)
+        detail = it["label"] + (" \u00b7 +%d min" % it["delay_min"] if it["delay_min"] else "")
+        p.text(x0 + bar + 8, y + 24, fit(p, detail, 15, False, w - bar - 8), 15, False, fill=70)
+        y += row_h
+        shown += 1
+    if len(items) > shown and y + 18 <= y1:
+        p.text(x0, y, "+%d more nearby" % (len(items) - shown), 14, False, fill=110)
+
+
 # ------------------------------------------------------------ drawing
 S = 2  # supersampling factor
 
@@ -222,7 +329,7 @@ TOOLBAR_H = 96   # logical pixels reserved at the bottom (of a 1024-high layout)
 TOOLBAR_LABELS = ["REFRESH", "STATUS", "LIGHT -", "LIGHT +", "CLOSE"]
 
 
-def render(data, cfg):
+def render(data, cfg, traffic=None):
     W, H = cfg["width"], cfg["height"]
     LW = 758
     LH = round(LW * H / W)
@@ -302,6 +409,10 @@ def render(data, cfg):
     p.text(44, CH - 80, now.strftime("%A"), 28, False, "la", fill=60)
     p.text(44, CH - 48, "%s %d" % (now.strftime("%B"), now.year), 28, True, "la")
 
+    # ---- traffic: between the big date and the mascot
+    if traffic is not None:
+        draw_traffic(p, traffic, 302, 508, CH - 262, CH - 8)
+
     # ---- toolbar (touch buttons, handled by the Kindle script)
     if TB:
         y0 = CH
@@ -317,6 +428,31 @@ def render(data, cfg):
 
     img = p.img.resize((W, H), Image.LANCZOS).convert("L")
     add_mascot(img, cfg, LW, LH, TB)
+    if cfg.get("rotate"):
+        img = img.rotate(cfg["rotate"], expand=True)
+    return img
+
+
+
+def render_confirm(cfg):
+    """The 'Exit?' prompt shown when CLOSE is tapped. The Kindle script treats
+    the left half (y 620-1000 of 1448) as YES and the right half as NO."""
+    W, H = cfg["width"], cfg["height"]
+    LW = 758
+    LH = round(LW * H / W)
+    k = LW / W                                   # physical -> logical
+    p = Painter(LW, LH)
+    p.rrect(40, 250, LW - 40, 760, 26, fill=255, outline=0, width=5)
+    p.text(LW / 2, 330, "Exit the", 44, True, "mm")
+    p.text(LW / 2, 385, "weather dashboard?", 44, True, "mm")
+    p.text(LW / 2, 450, "The Kindle will go back to its normal screen.", 19, False, "mm", fill=70)
+    yt, yb = 620 * k, 1000 * k
+    p.rrect(70 * k, yt + 40 * k, 500 * k, yb - 40 * k, 22, fill=255, outline=0, width=5)
+    p.text(285 * k, (yt + yb) / 2, "YES, EXIT", 30, True, "mm")
+    p.rrect(572 * k, yt + 40 * k, 1002 * k, yb - 40 * k, 22, fill=0, outline=0, width=5)
+    p.text(787 * k, (yt + yb) / 2, "NO, STAY", 30, True, "mm", fill=255)
+    p.text(LW / 2, 720, "(it goes back on its own after 15 seconds)", 16, False, "mm", fill=110)
+    img = p.img.resize((W, H), Image.LANCZOS).convert("L")
     if cfg.get("rotate"):
         img = img.rotate(cfg["rotate"], expand=True)
     return img
@@ -356,7 +492,8 @@ def main():
 
     cfg = {"lat": 41.409, "lon": -75.662, "name": "Scranton", "units": "F", "clock": 12,
            "width": 758, "height": 1024, "rotate": 0,
-           "mascot": "assets/mascot.png", "toolbar": True}
+           "mascot": "assets/mascot.png", "toolbar": True,
+           "traffic": {}}
     if os.path.exists(args.config):
         with open(args.config) as f:
             cfg.update(json.load(f))
@@ -365,9 +502,16 @@ def main():
             cfg[k] = getattr(args, k)
 
     data = demo_data() if args.demo else fetch(cfg)
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    render(data, cfg).save(args.out, optimize=True)
+    traffic = demo_traffic() if args.demo else fetch_traffic(cfg)
+    if traffic[0] == "off":
+        traffic = None
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    os.makedirs(out_dir, exist_ok=True)
+    render(data, cfg, traffic).save(args.out, optimize=True)
     print("wrote", args.out)
+    cpath = os.path.join(out_dir, "confirm.png")
+    render_confirm(cfg).save(cpath, optimize=True)
+    print("wrote", cpath)
 
 
 if __name__ == "__main__":
