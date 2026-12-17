@@ -6,5 +6,9 @@
   "clock": 12,
   "width": 1072,
   "height": 1448,
-  "mascot": "assets/mascot.png"
+  "mascot": "assets/mascot.png",
+  "traffic": {
+    "from": "510 Boulevard Ave, Dickson City, PA",
+    "to": "800 N South Rd, Scranton, PA 18504"
+  }
 }
