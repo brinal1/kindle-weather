@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: render
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   render:
@@ -24,7 +24,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pillow
-      - run: python render_weather.py --out site/weather.png
+      - name: Draw the pictures
+        env:
+          TOMTOM_KEY: ${{ secrets.TOMTOM_KEY }}
+        run: python render_weather.py --out site/weather.png
       - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
