@@ -10,6 +10,7 @@ Data: Open-Meteo (free, no API key).  Needs: pip install pillow
 """
 import argparse
 import json
+import math
 import os
 import urllib.parse
 import urllib.request
@@ -122,29 +123,99 @@ CATEGORY = {1: "Crash", 2: "Fog", 3: "Hazard", 4: "Heavy rain", 5: "Ice", 6: "Sl
 CAT_WEIGHT = {8: 9, 1: 8, 7: 6, 6: 6, 14: 5, 5: 5, 11: 5, 3: 4, 12: 3, 9: 2}
 
 
+def _get_json(url):
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return json.load(r)
+
+
+def geocode(addr, key, lat, lon):
+    q = urllib.parse.quote(addr)
+    url = ("https://api.tomtom.com/search/2/geocode/%s.json?" % q +
+           urllib.parse.urlencode({"key": key, "limit": 1, "countrySet": "US",
+                                   "lat": lat, "lon": lon, "radius": 40000}))
+    res = _get_json(url).get("results") or []
+    if not res:
+        raise ValueError("address not found: " + addr)
+    pos = res[0]["position"]
+    print("geocoded '%s' -> %s (%.5f, %.5f)" % (addr, res[0].get("address", {}).get("freeformAddress", "?"),
+                                                  pos["lat"], pos["lon"]))
+    return pos["lat"], pos["lon"]
+
+
+def fetch_route(tcfg, key, cfg):
+    """Drive time now vs. usual between two addresses. Returns a dict (or raises)."""
+    a = geocode(tcfg["from"], key, cfg["lat"], cfg["lon"])
+    b = geocode(tcfg["to"], key, cfg["lat"], cfg["lon"])
+    url = ("https://api.tomtom.com/routing/1/calculateRoute/%f,%f:%f,%f/json?" % (a + b) +
+           urllib.parse.urlencode({"key": key, "traffic": "true", "travelMode": "car",
+                                   "computeTravelTimeFor": "all"}))
+    route = _get_json(url)["routes"][0]
+    sm = route["summary"]
+    pts = [(pt["latitude"], pt["longitude"]) for leg in route["legs"] for pt in leg["points"]]
+    now = sm["travelTimeInSeconds"]
+    usual = sm.get("noTrafficTravelTimeInSeconds", now)
+    return {"from": tcfg["from"].split(",")[0], "to": tcfg["to"].split(",")[0],
+            "now_min": max(1, round(now / 60)), "usual_min": max(1, round(usual / 60)),
+            "delay_min": round(sm.get("trafficDelayInSeconds", 0) / 60),
+            "miles": sm.get("lengthInMeters", 0) / 1609.34, "points": pts}
+
+
+def _near_route(coords, pts, max_m=200):
+    """True if any (lon, lat) in coords is within max_m of the route polyline's points."""
+    for lon, lat in coords:
+        k = math.cos(math.radians(lat)) * 111320.0
+        for plat, plon in pts:
+            if abs(plat - lat) * 110540 < max_m and abs(plon - lon) * k < max_m:
+                if math.hypot((plat - lat) * 110540, (plon - lon) * k) < max_m:
+                    return True
+    return False
+
+
 def fetch_traffic(cfg):
-    """Returns (state, incidents): state is 'ok', 'nokey' or 'error'."""
+    """Returns (state, incidents, route): state is 'ok', 'nokey', 'error' or 'off'."""
     tcfg = cfg.get("traffic") or {}
     if tcfg.get("enabled", True) is False:
-        return "off", []
+        return "off", [], None
     key = os.environ.get("TOMTOM_KEY") or tcfg.get("key")
     if not key:
-        return "nokey", []
-    fields = ("{incidents{type,properties{iconCategory,magnitudeOfDelay,"
+        return "nokey", [], None
+
+    route = None
+    if tcfg.get("from") and tcfg.get("to"):
+        try:
+            route = fetch_route(tcfg, key, cfg)
+        except Exception as e:
+            print("route lookup failed:", type(e).__name__, e)
+
+    if route:
+        lats = [p[0] for p in route["points"]]; lons = [p[1] for p in route["points"]]
+        pad = 0.01
+        bbox = [min(lons) - pad, min(lats) - pad, max(lons) + pad, max(lats) + pad]
+    else:
+        bbox = tcfg.get("bbox", TRAFFIC_BBOX)
+
+    fields = ("{incidents{geometry{type,coordinates},properties{iconCategory,magnitudeOfDelay,"
               "events{description,iconCategory},from,to,length,delay,roadNumbers}}}")
-    q = {"key": key,
-         "bbox": ",".join(str(v) for v in tcfg.get("bbox", TRAFFIC_BBOX)),
+    q = {"key": key, "bbox": ",".join("%.5f" % v for v in bbox),
          "fields": fields, "language": "en-US", "timeValidityFilter": "present"}
     url = "https://api.tomtom.com/traffic/services/5/incidentDetails?" + urllib.parse.urlencode(q)
     try:
-        with urllib.request.urlopen(url, timeout=30) as r:
-            raw = json.load(r)
+        raw = _get_json(url)
     except Exception as e:                      # never let traffic break the weather picture
         print("traffic fetch failed:", type(e).__name__)
-        return "error", []
+        return ("ok", [], route) if route else ("error", [], None)
     out = []
     for inc in raw.get("incidents", []):
         pr = inc.get("properties", {})
+        if route:                               # only incidents actually on the drive
+            g = inc.get("geometry") or {}
+            c = g.get("coordinates") or []
+            if g.get("type") == "Point":
+                c = [c]
+            elif c and isinstance(c[0][0], list):
+                c = [pt for part in c for pt in part]
+            if not _near_route(c, route["points"]):
+                continue
         cat = pr.get("iconCategory", 0)
         if cat == 0 and pr.get("events"):
             cat = pr["events"][0].get("iconCategory", 0)
@@ -157,18 +228,20 @@ def fetch_traffic(cfg):
         delay = pr.get("delay") or 0
         out.append({"road": road, "label": label or "Incident", "mag": mag,
                     "delay_min": round(delay / 60) if delay else 0,
-                    "score": (4 if mag == 4 else mag) * 10 + CAT_WEIGHT.get(cat, 1)})
+                    "score": mag * 10 + CAT_WEIGHT.get(cat, 1)})
     out.sort(key=lambda i: -i["score"])
-    return "ok", out
+    if route:
+        route.pop("points")
+    return "ok", out, route
 
 
 def demo_traffic():
     return "ok", [
         {"road": "I-81 N", "label": "Crash", "mag": 3, "delay_min": 12, "score": 38},
-        {"road": "US-6 W", "label": "Slow traffic", "mag": 2, "delay_min": 5, "score": 26},
         {"road": "Main Ave", "label": "Lane closed", "mag": 1, "delay_min": 0, "score": 16},
-        {"road": "I-476 S", "label": "Roadwork", "mag": 0, "delay_min": 0, "score": 2},
-    ]
+        {"road": "Boulevard Ave", "label": "Roadwork", "mag": 0, "delay_min": 0, "score": 2},
+    ], {"from": "510 Boulevard Ave", "to": "800 N South Rd",
+        "now_min": 14, "usual_min": 11, "delay_min": 3, "miles": 6.2}
 
 
 def fit(p, text, size, bold, max_w):
@@ -181,37 +254,63 @@ def fit(p, text, size, bold, max_w):
     return text.rstrip() + "\u2026"
 
 
+def draw_incident_rows(p, items, x0, x1, y, y1, max_rows, row_h=46):
+    w = x1 - x0
+    shown = 0
+    for it in items:
+        if y + row_h > y1 or shown >= max_rows:
+            break
+        bar = 8 if it["mag"] >= 3 else 4          # heavier marker for bigger delays
+        p.d.rectangle([x0 * S, (y + 3) * S, (x0 + bar) * S, (y + 38) * S], fill=0)
+        p.text(x0 + bar + 8, y, fit(p, it["road"], 18, True, w - bar - 8), 18, True)
+        detail = it["label"] + (" \u00b7 +%d min" % it["delay_min"] if it["delay_min"] else "")
+        p.text(x0 + bar + 8, y + 22, fit(p, detail, 15, False, w - bar - 8), 15, False, fill=70)
+        y += row_h
+        shown += 1
+    return y, shown
+
+
 def draw_traffic(p, traffic, x0, x1, y0, y1):
     """The traffic panel, in the gap between the big date and the mascot."""
-    state, items = traffic
+    state, items = traffic[0], traffic[1]
+    route = traffic[2] if len(traffic) > 2 else None
     w = x1 - x0
     p.text(x0, y0, "TRAFFIC", 16, True)
     p.line(x0, y0 + 24, x1, y0 + 24, 2)
     y = y0 + 34
-    if state == "ok" and not items:
-        p.text(x0, y + 6, "All clear", 34, True)
-        p.text(x0, y + 52, "No incidents reported", 15, False, fill=90)
-        p.text(x0, y + 72, "around Scranton", 15, False, fill=90)
-        return
-    if state != "ok":
+    if state in ("nokey", "error", "off"):
         msg = {"nokey": ("Add a free TomTom", "key to see traffic"),
                "error": ("Traffic isn't", "available right now"),
                "off": ("Traffic is off", "")}[state]
         p.text(x0, y + 6, msg[0], 18, True, fill=60)
         p.text(x0, y + 30, msg[1], 18, False, fill=90)
         return
-    row_h = 50
-    shown = 0
-    for it in items:
-        if y + row_h > y1 or shown >= 4:
-            break
-        bar = 8 if it["mag"] >= 3 else 4          # heavier marker for bigger delays
-        p.d.rectangle([x0 * S, (y + 3) * S, (x0 + bar) * S, (y + 40) * S], fill=0)
-        p.text(x0 + bar + 8, y, fit(p, it["road"], 19, True, w - bar - 8), 19, True)
-        detail = it["label"] + (" \u00b7 +%d min" % it["delay_min"] if it["delay_min"] else "")
-        p.text(x0 + bar + 8, y + 24, fit(p, detail, 15, False, w - bar - 8), 15, False, fill=70)
-        y += row_h
-        shown += 1
+    if route:
+        p.text(x0, y, fit(p, route["from"], 14, False, w), 14, False, fill=70)
+        p.text(x0, y + 17, fit(p, "to " + route["to"], 14, False, w), 14, False, fill=70)
+        y += 40
+        p.text(x0, y, "%d min" % route["now_min"], 46, True)
+        y += 54
+        ratio = route["delay_min"] / float(route["usual_min"])
+        word = "Clear roads" if ratio < 0.1 else ("Some traffic" if ratio < 0.3 else "Heavy traffic")
+        extra = " \u00b7 +%d" % route["delay_min"] if route["delay_min"] > 0 else ""
+        p.text(x0, y, fit(p, "%s%s" % (word, extra), 17, True, w), 17, True)
+        p.text(x0, y + 21, "Usual: %d min" % route["usual_min"], 15, False, fill=90)
+        y += 48
+        if not items:
+            p.text(x0, y, "No incidents on route", 15, False, fill=90)
+            return
+        y, shown = draw_incident_rows(p, items, x0, x1, y, y1, 2, 44)
+        if len(items) > shown and y + 16 <= y1:
+            p.text(x0, y, "+%d more on route" % (len(items) - shown), 14, False, fill=110)
+        return
+    # no route set up: show incidents for the whole area
+    if not items:
+        p.text(x0, y + 6, "All clear", 34, True)
+        p.text(x0, y + 52, "No incidents reported", 15, False, fill=90)
+        p.text(x0, y + 72, "around Scranton", 15, False, fill=90)
+        return
+    y, shown = draw_incident_rows(p, items, x0, x1, y, y1, 4, 50)
     if len(items) > shown and y + 18 <= y1:
         p.text(x0, y, "+%d more nearby" % (len(items) - shown), 14, False, fill=110)
 
