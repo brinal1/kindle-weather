@@ -137,8 +137,7 @@ def geocode(addr, key, lat, lon):
     if not res:
         raise ValueError("address not found: " + addr)
     pos = res[0]["position"]
-    print("geocoded '%s' -> %s (%.5f, %.5f)" % (addr, res[0].get("address", {}).get("freeformAddress", "?"),
-                                                  pos["lat"], pos["lon"]))
+    print("address found")
     return pos["lat"], pos["lon"]
 
 
@@ -154,7 +153,8 @@ def fetch_route(tcfg, key, cfg):
     pts = [(pt["latitude"], pt["longitude"]) for leg in route["legs"] for pt in leg["points"]]
     now = sm["travelTimeInSeconds"]
     usual = sm.get("noTrafficTravelTimeInSeconds", now)
-    return {"from": tcfg["from"].split(",")[0], "to": tcfg["to"].split(",")[0],
+    return {"from": tcfg.get("from_label") or tcfg["from"].split(",")[0],
+            "to": tcfg.get("to_label") or tcfg["to"].split(",")[0],
             "now_min": max(1, round(now / 60)), "usual_min": max(1, round(usual / 60)),
             "delay_min": round(sm.get("trafficDelayInSeconds", 0) / 60),
             "miles": sm.get("lengthInMeters", 0) / 1609.34, "points": pts}
@@ -181,11 +181,14 @@ def fetch_traffic(cfg):
         return "nokey", [], None
 
     route = None
-    if tcfg.get("from") and tcfg.get("to"):
+    tcfg = dict(tcfg)
+    tcfg["from"] = os.environ.get("TRAFFIC_FROM") or tcfg.get("from")
+    tcfg["to"] = os.environ.get("TRAFFIC_TO") or tcfg.get("to")
+    if tcfg["from"] and tcfg["to"]:
         try:
             route = fetch_route(tcfg, key, cfg)
         except Exception as e:
-            print("route lookup failed:", type(e).__name__, e)
+            print("route lookup failed:", type(e).__name__)
 
     if route:
         lats = [p[0] for p in route["points"]]; lons = [p[1] for p in route["points"]]
