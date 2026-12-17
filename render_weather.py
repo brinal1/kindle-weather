@@ -12,6 +12,7 @@ import argparse
 import json
 import math
 import os
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
@@ -80,8 +81,20 @@ def fetch(cfg):
         "forecast_days": 4,
     }
     url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(q)
-    with urllib.request.urlopen(url, timeout=30) as r:
-        return json.load(r)
+    # Open-Meteo sometimes says "429 too many requests" to GitHub's shared computers,
+    # so wait and try again a few times before giving up.
+    last = None
+    for attempt, wait in enumerate([0, 10, 30, 60, 120]):
+        if wait:
+            print("weather busy, waiting %d s then trying again (try %d)" % (wait, attempt + 1))
+            time.sleep(wait)
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                return json.load(r)
+        except Exception as e:
+            last = e
+            print("weather fetch problem:", type(e).__name__, getattr(e, "code", ""))
+    raise last
 
 
 def demo_data():
