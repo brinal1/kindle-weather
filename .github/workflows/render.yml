@@ -27,6 +27,8 @@ jobs:
       - name: Draw the pictures
         env:
           TOMTOM_KEY: ${{ secrets.TOMTOM_KEY }}
+          TRAFFIC_FROM: ${{ secrets.TRAFFIC_FROM }}
+          TRAFFIC_TO: ${{ secrets.TRAFFIC_TO }}
         run: python render_weather.py --out site/weather.png
       - uses: peaceiris/actions-gh-pages@v4
         with:
